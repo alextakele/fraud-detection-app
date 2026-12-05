@@ -13,8 +13,8 @@ import pandas as pd
 import shap
 from dotenv import load_dotenv
 from sklearn.pipeline import Pipeline
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import URL
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import URL, make_url
 
 load_dotenv(Path(__file__).with_name(".env"))
 MODEL_DIR = Path(__file__).with_name("models")
@@ -31,11 +31,23 @@ RANDOM_STATE = 42
 
 
 @lru_cache
+@lru_cache
 def get_engine():
-    url = URL.create("postgresql+psycopg2", username=os.getenv("PGUSER", "postgres"), password=os.getenv("PGPASSWORD"),
-                     host=os.getenv("PGHOST", "localhost"), port=int(os.getenv("PGPORT", "5432")),
-                     database=os.getenv("PGDATABASE", "Tibora_AI"))
-    return create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 5})
+    if os.getenv("DATABASE_URL"):
+        url = make_url(os.getenv("DATABASE_URL")).set(drivername="postgresql+psycopg2")
+    else:
+        url = URL.create("postgresql+psycopg2", username=os.getenv("PGUSER", "postgres"), password=os.getenv("PGPASSWORD"),
+                         host=os.getenv("PGHOST", "localhost"), port=int(os.getenv("PGPORT", "5432")),
+                         database=os.getenv("PGDATABASE", "Tibora_AI"))
+    engine = create_engine(url, pool_pre_ping=True, pool_recycle=240, connect_args={"connect_timeout": 10})
+
+    @event.listens_for(engine, "connect")
+    def use_utc(connection, _):
+        with connection.cursor() as cursor:
+            cursor.execute("SET TIME ZONE 'UTC'")
+        connection.commit()
+
+    return engine
 
 
 @lru_cache
@@ -78,7 +90,7 @@ def prepare_features(data):
     times = pd.to_datetime(out["Transaction_Time"].astype(str).str.strip(), format="%H:%M:%S", errors="coerce")
     out["Transaction_Date"] = dates
     out["Transaction_Day"] = dates.dt.day
-    out["Transaction_DayOfWeek"] = dates.dt.dayofweek
+    out["Transaction_DayOfWeek"] = dates.dt.day_of_week
     out["Transaction_Hour"] = times.dt.hour
     out["Amount_to_Balance"] = out["Transaction_Amount"] / out["Account_Balance"].replace(0, np.nan)
     return out
@@ -289,7 +301,7 @@ def run_job(now=None):
         if len(result):
             rng = np.random.default_rng(run_id)
             audit = (result["fraud_status"] == "No") & (rng.random(len(result)) < AUDIT_SHARE)
-            save_scores(result, model, "job", raw["received_at"].values, run_id, now, audit.values)
+            save_scores(result, model, "job", pd.to_datetime(raw["received_at"], utc=True).array, run_id, now, audit.values)
         failed = int((result["fraud_status"] == "Not scored").sum()) if len(result) else 0
         status = "ok" if failed == 0 else "failed" if failed == len(result) else "partial"
         message = None if failed == 0 else "; ".join(f"{n:,} not scored ({e})" for e, n in

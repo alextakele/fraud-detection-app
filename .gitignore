@@ -5,5 +5,5 @@ catboost_info/
 *.ipynb
 bank_transaction.csv
 fraud.dump
+fraud.sql
 database.sql
-synthetic_data.py

@@ -11,21 +11,43 @@ Everything that is stored (models, scores, decisions, checks) lives in PostgreSQ
 | `scoring.py` | the one scoring service: scheduled job, batch and single transactions all use it |
 | `monitoring.py` | builds the training reference once, runs every check each day, sends Teams alerts |
 | `app.py` | the Streamlit app: 5 fraud pages, 7 monitoring pages, 1 admin page |
-| `synthetic_data.py` | test only: replays 1 Nov – 3 Dec 2026 with planted problems; delete when real data comes |
+| `synthetic_data.py` | test only: `--reset` replays 1 Nov – 3 Dec 2026 with planted problems; `--live` adds each new hour of normal transactions (used by the hourly job). Remove the feed step when real data comes |
 | `.streamlit/config.toml` | theme only (G4 teal), no logic |
 
-## Two parts: deployed model (GitHub + Streamlit Cloud) and monitoring (local database)
+## Where it runs: everything online
 
-| Part | Files | Where |
+| Part | Runs on | Does |
 |---|---|---|
-| **Deployed model** | `app.py`, `scoring.py`, `monitoring.py`, `models/`, `requirements.txt`, `.streamlit/config.toml`, `README.md` | GitHub → Streamlit Cloud |
-| **Monitoring** | the same code plus `database.sql`, `synthetic_data.py`, the notebook, `.env`, PostgreSQL | your laptop or server |
+| **Database** | Neon (free hosted PostgreSQL) | all tables: models, transactions, scores, labels, checks |
+| **Dashboard** | Streamlit Community Cloud (`app.py`) | all pages, behind `APP_PASSWORD`: fraud alerts, single and batch prediction, monitoring, deployments |
+| **Hourly job** | GitHub Actions `.github/workflows/hourly.yml` | `synthetic_data.py --live` adds the last hour's transactions, then `scoring.py` scores them and sends fraud alerts |
+| **Daily job** | GitHub Actions `.github/workflows/daily.yml` | `monitoring.py` checks yesterday and sends the monitoring alerts and the daily report (04:00 UTC = 07:00 in Addis Ababa) |
 
-The app detects where it runs. With the database (local) it shows all pages: daily monitoring history, alerts, fraud queue,
-versions. Without a database (Streamlit Cloud) it loads the model from `models/` and shows: **Deployed model** (model card),
-**Single prediction**, **Batch prediction** (upload a CSV, with a **Monitoring · this batch** tab that runs the same drift,
-data quality and flag-rate checks on the file, plus performance when the file has an `Is_Fraud` column) and
-**Explainability** (global SHAP and local LIME on the held-out test sample). Transactions and history never leave the database.
+The app detects where it runs. With a database (`DATABASE_URL`, or the local `PG*` values) it shows all pages. Without
+one it loads the model from `models/` and shows prediction and explanation pages only. Locally, put the same
+`DATABASE_URL` in `.env` and `streamlit run app.py` shows the same data as the online app.
+
+### Move the local database to Neon (once)
+1. neon.com → sign up → **New project** (Postgres 17, region **AWS US East**, close to Streamlit Cloud and GitHub).
+   **Connect** → copy the connection string (`postgresql://...neon.tech/neondb?sslmode=require...`).
+2. Dump the local schema and load it into Neon (PowerShell; use your PostgreSQL version folder):
+   ```
+   $PG = "C:\Program Files\PostgreSQL\17\bin"
+   & "$PG\pg_dump.exe" -h localhost -U postgres -d Tibora_AI -n fraud_detection --no-owner --no-privileges -f fraud.sql
+   & "$PG\psql.exe" "NEON_CONNECTION_STRING" -v ON_ERROR_STOP=1 -f fraud.sql
+   ```
+3. In `.env`, add `DATABASE_URL=NEON_CONNECTION_STRING`. From now on every script and the local app use Neon.
+
+### Secrets
+| Where | Keys |
+|---|---|
+| GitHub repo → Settings → Secrets and variables → Actions | `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
+| Streamlit app → Settings → Secrets | `DATABASE_URL`, `APP_PASSWORD`, `GEMINI_API_KEY`, optional `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
+
+### Free limits
+Neon free: 1 GB storage (this project starts around 140 MB and grows a few MB a day) and 100 compute-hours a month;
+the database sleeps after 5 idle minutes and wakes in about a second. GitHub Actions on a private repo: 2,000
+minutes a month; the hourly job takes about 1 minute once the packages are cached.
 
 ### Deploy a model
 1. Train in the notebook; it saves the model to PostgreSQL (the trigger records a new version).
@@ -43,13 +65,13 @@ data quality and flag-rate checks on the file, plus performance when the file ha
    git push -u origin main
    ```
    Later deployments: `git add models` → `git commit -m "deploy v2"` → `git push`.
-   `.gitignore` keeps `.env`, the notebook, `bank_transaction.csv`, `database.sql` and `synthetic_data.py` off GitHub.
+   `.gitignore` keeps `.env`, the notebook, `bank_transaction.csv`, `database.sql` and `fraud.sql` off GitHub.
 5. First time only: share.streamlit.io → **Create app** → your repo, branch `main`, file `app.py`, Python 3.13 →
    Advanced settings → Secrets: `GEMINI_API_KEY = "..."` (optional) → **Deploy**. After that, every push redeploys.
 
 ### Monitor it
-On the machine with the database, schedule `python scoring.py` (hourly) and `python monitoring.py` (daily). They always
-use the active version, send Telegram alerts, and the local dashboard (`streamlit run app.py`) shows the full history.
+GitHub Actions runs `scoring.py` every hour and `monitoring.py` every morning against Neon (see above). They always use the
+active version. To run one now: GitHub → **Actions** → choose the workflow → **Run workflow**.
 
 ## Tables (schema `fraud_detection`)
 
@@ -84,7 +106,7 @@ notebook runs, and `predictions` is deleted (cascade) whenever a new model is sa
 | What | Command | When |
 |---|---|---|
 | score new transactions | `python scoring.py` | every hour (cron or Windows Task Scheduler) |
-| run the checks and send alerts | `python monitoring.py` | every morning; it checks yesterday (full) and today (so far) |
+| run the checks and send alerts | `python monitoring.py` | every morning; it checks yesterday (a complete day) |
 | retrain and deploy | run the notebook up to cell 45 | when needed; the trigger records the new version |
 | dashboard | `streamlit run app.py` | always on |
 
@@ -94,13 +116,13 @@ When you re-run the notebook against the live database, skip cell 42 (drops the 
 46–56 (the demo batch).
 
 ## Streamlit Community Cloud
-- Push the folder to GitHub without `.env` and without `bank_transaction.csv`. Main file: `app.py`.
-- In the app's Settings → Secrets, add the same keys as `.env` at the top level
-  (`PGHOST = "..."` and so on). Streamlit exposes them as environment variables, so no code changes.
-- The database must be reachable from the internet (hosted PostgreSQL such as Neon, Supabase, RDS);
-  `localhost` won't work on the Cloud.
-- Streamlit Cloud only runs the app. `scoring.py` and `monitoring.py` must run on a scheduler
-  (a server's cron, Task Scheduler or GitHub Actions) against the same database.
+- Main file `app.py`, Python 3.13. Secrets (top level, Streamlit exposes them as environment variables):
+  ```
+  DATABASE_URL = "postgresql://...neon.tech/neondb?sslmode=require"
+  APP_PASSWORD = "choose-a-strong-password"
+  GEMINI_API_KEY = "..."
+  ```
+- Streamlit Cloud only runs the app; the jobs run on GitHub Actions against the same database.
 
 ## Pages
 
@@ -154,12 +176,24 @@ Set up Telegram once:
 
 Never put the token in code, chats or GitHub. Teams works the same way with `TEAMS_WEBHOOK_URL`; both can be on.
 
-## AI explanations (Gemini)
+## AI analyst (Gemini)
 
-Add `GEMINI_API_KEY=...` to `.env` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`). Then every explanation
-panel has an **Explain with AI** button, and the main pages have an **AI analyst** box. The AI only receives the numbers
-on screen (scores, LIME conditions, SHAP contributions, check results) and answers are cached, so a repeated question
-costs nothing. Without a key the app works the same, just without the AI text.
+Every page has an **✨ AI analyst** panel under the header:
+- **Summarize this page**: headline, what stands out (with figures), risks and the next step with its owner.
+- **Ask a question**: type it, or click one of the suggested questions for that page. Follow-up questions keep the context.
+- **Explain with AI** under each local (LIME/SHAP) and global SHAP explanation.
+
+How it stays reliable:
+- **Grounded**: the AI receives only the figures on the current page, the period totals and open checks, and a short
+  knowledge base (model version and mode, thresholds, quality gate, check rules, owners, drift bands, label delay).
+  It is told to say when the data does not answer the question, and to decline anything unrelated to this dashboard.
+- **Checked**: every figure in an answer is compared with the data sent to it. You see "✓ Verified: all N figures match"
+  or "⚠ 2 of 5 figures were not found in the dashboard data" with the figures listed.
+- **Safe failure**: quota limits, a wrong key or an unavailable model show a short message; the dashboard keeps working.
+- **Cheap**: answers are cached for an hour, so the same question on the same data costs nothing.
+
+Setup: `GEMINI_API_KEY=...` in `.env` (and in the Streamlit secrets online). Optional `GEMINI_MODEL`; without it the app
+tries `gemini-flash-latest`, then `gemini-2.5-flash`. Without a key the panel shows how to turn it on.
 
 ## Explanations
 - **Global · SHAP** (Batch prediction, Explainability): what drives the model overall: importance, beeswarm, dependence.

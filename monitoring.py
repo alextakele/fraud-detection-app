@@ -613,9 +613,9 @@ if __name__ == "__main__":
     elif command == "export":
         export_model()
     else:
-        day = pd.Timestamp(sys.argv[2]) if len(sys.argv) > 2 else pd.Timestamp.now(tz="UTC").normalize().tz_localize(None)
-        for d in (day - pd.Timedelta(days=1), day):
-            results = run_checks(d)
-            if len(results):
-                print(d.date(), results[["status", "check_name", "message"]].to_string(index=False), sep="\n")
-                notify(d.date(), send_summary=d < day)
+        day = (pd.Timestamp(sys.argv[2]) if len(sys.argv) > 2
+               else pd.Timestamp.now(tz="UTC").normalize().tz_localize(None) - pd.Timedelta(days=1))
+        results = run_checks(day)
+        if len(results):
+            print(day.date(), results[["status", "check_name", "message"]].to_string(index=False), sep="\n")
+            notify(day.date())
