@@ -25,7 +25,7 @@ try:
 except ImportError:
     genai = genai_types = None
 
-st.set_page_config(page_title="Fraud Monitoring", page_icon="🛡️", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="Fraud Monitoring", page_icon=":material/shield:", layout="wide", initial_sidebar_state="expanded")
 
 TEAL, DARK_TEAL, ORANGE = "#035163", "#02404F", "#EB7D23"
 TEAL_LIGHT, ORANGE_LIGHT, GREY, GRID = "#9DC3CC", "#F5C79F", "#64748B", "#E5EAEC"
@@ -40,9 +40,10 @@ DIMENSIONS = {"Merchant category": "merchant", "State": "state", "Device": "devi
 PERIODS = ["Today", "Yesterday", "7 days", "Since launch", "Custom"]
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 DRIFT_SCALE = [[0, GREEN], [0.2, GREEN], [0.2, AMBER], [0.5, AMBER], [0.5, RED], [1, RED]]
+FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif'
 
 pio.templates["g4"] = go.layout.Template(layout=go.Layout(
-    font=dict(family="Source Sans Pro, Arial, sans-serif", color=DARK_TEAL, size=13),
+    font=dict(family=FONT, color=DARK_TEAL, size=13),
     colorway=[TEAL, ORANGE, TEAL_LIGHT, ORANGE_LIGHT, GREY, RED],
     title=dict(font=dict(size=15, color=DARK_TEAL), x=0, xanchor="left"), plot_bgcolor=WHITE, paper_bgcolor=WHITE,
     xaxis=dict(gridcolor=GRID, linecolor=GRID, zeroline=False), yaxis=dict(gridcolor=GRID, linecolor=GRID, zeroline=False),
@@ -51,6 +52,13 @@ pio.templates["g4"] = go.layout.Template(layout=go.Layout(
 pio.templates.default = "plotly_white+g4"
 
 st.markdown(f"""<style>
+html, body, p, li, label, input, textarea, td, th, h1, h2, h3, h4, h5, .stMarkdown {{font-family: {FONT};}}
+h1 {{font-weight: 700; letter-spacing: -.015em;}}
+.block-container {{padding-top: 2.2rem; max-width: 1480px;}}
+.stButton button, .stDownloadButton button, .stFormSubmitButton button {{border-radius: 6px; font-weight: 600; padding: .35rem .9rem;}}
+[data-testid="stExpander"] details {{background: {WHITE}; border: 1px solid {BORDER}; border-radius: 8px;}}
+[data-testid="stForm"] {{background: {WHITE}; border: 1px solid {BORDER}; border-radius: 8px;}}
+[data-baseweb="tab-list"] {{gap: 4px; border-bottom: 1px solid {BORDER};}}
 [data-testid="stAppViewContainer"] {{background: {BG};}}
 [data-testid="stHeader"] {{background: transparent;}}
 [data-testid="stSidebar"] {{background: {DARK_TEAL};}}
@@ -248,16 +256,16 @@ def ai_answer_view(answer, check, model_name, key):
         if not checked:
             note, color = "No figures to verify.", GREY
         elif not unmatched:
-            note, color = (f"✓ Verified: all {checked} figures match the dashboard data." if checked > 1
-                           else "✓ Verified: the figure matches the dashboard data."), GREEN
+            note, color = (f"Verified: all {checked} figures match the dashboard data." if checked > 1
+                           else "Verified: the figure matches the dashboard data."), GREEN
         else:
-            note, color = (f"⚠ {len(unmatched)} of {checked} figures were not found in the dashboard data "
+            note, color = (f"Check: {len(unmatched)} of {checked} figures were not found in the dashboard data "
                            f"({', '.join(unmatched[:6])}). Check them before using.", AMBER)
         st.markdown(f'<div class="ai-check" style="color:{color}">{note} <span style="color:{GREY};font-weight:400">· {model_name}</span></div>',
                     unsafe_allow_html=True)
 
 
-def ai_box(prompt, key, label="✨ Explain with AI"):
+def ai_box(prompt, key, label="Explain with AI"):
     if gemini_client() is None:
         return st.caption("AI explanations: add GEMINI_API_KEY to .env or the Streamlit secrets and restart.")
     if st.button(label, key=f"ai_{key}"):
@@ -268,7 +276,7 @@ def ai_box(prompt, key, label="✨ Explain with AI"):
             try:
                 answer, name = ask_ai(AI_SYSTEM, context)
             except Exception as exc:
-                return st.warning(ai_error(exc), icon=":material/cloud_off:")
+                return st.warning(ai_error(exc))
         ai_answer_view(answer, validate(answer, context), name, key)
 
 
@@ -281,22 +289,22 @@ def ai_panel(page):
         return
     history = st.session_state.setdefault(f"chat_{page}", [])
     with AI_SLOT, st.container(key=f"aipanel_{re.sub(r'[^a-z]', '', page.lower())}"):
-        top = st.columns([3, 1.1, 0.7], vertical_alignment="center")
-        top[0].markdown(f"<b style='color:{DARK_TEAL}'>✨ AI analyst</b> <span style='color:{GREY};font-size:12px'>· summary and "
-                        "questions about this page; every figure in an answer is checked against the data</span>", unsafe_allow_html=True)
+        top = st.columns([3.4, 1.2, 0.7], vertical_alignment="center")
+        top[0].markdown(f"<b style='color:{DARK_TEAL}'>AI analyst</b> <span style='color:{GREY};font-size:12px'>· "
+                        "answers from this page's data, every figure verified</span>", unsafe_allow_html=True)
         if gemini_client() is None:
             return st.caption("Add GEMINI_API_KEY to .env or the Streamlit secrets and restart to turn on summaries and answers.")
-        question = SUMMARY_REQUEST if top[1].button("Summarize this page", icon=":material/summarize:", key=f"sum_{page}",
+        question = SUMMARY_REQUEST if top[1].button("Summarize this page", key=f"sum_{page}",
                                                     type="primary", width="stretch") else None
-        if history and top[2].button("Clear", icon=":material/delete:", key=f"clear_{page}", width="stretch"):
+        if history and top[2].button("Clear", key=f"clear_{page}", width="stretch"):
             history.clear()
             st.rerun()
         for i, turn in enumerate(history):
             with st.chat_message("user", avatar=":material/person:"):
                 st.markdown("Summary of this page" if turn["question"] == SUMMARY_REQUEST else turn["question"])
-            with st.chat_message("assistant", avatar="✨"):
+            with st.chat_message("assistant", avatar=":material/insights:"):
                 if turn.get("error"):
-                    st.warning(turn["error"], icon=":material/cloud_off:")
+                    st.warning(turn["error"])
                 else:
                     ai_answer_view(turn["answer"], turn["check"], turn["model"], f"{len(history)}_{i}")
         picked = st.pills("Suggested questions", AI_SUGGESTIONS.get(page, ["What stands out on this page?", "What are the risks?"]),
@@ -380,7 +388,7 @@ def day_labels(frame):
 
 
 def empty(message):
-    st.info(message, icon=":material/info:")
+    st.info(message)
 
 
 def chart(fig, height=None):
@@ -448,30 +456,24 @@ def header(title, banner=False):
                 f"<span style='color:{ORANGE}'>{rest}</span></h1>", unsafe_allow_html=True)
     if not DB:
         c1, c2 = st.columns([1.4, 4], vertical_alignment="center")
-        c1.page_link(PAGE["deployments"], label=f"Model v{MODEL.version} · {MODEL.mode}", icon=":material/rocket_launch:")
+        c1.page_link(PAGE["deployments"], label=f"Model v{MODEL.version} · {MODEL.mode}")
         c2.markdown(pill("Deployed model · predictions, explanations and batch checks. Daily monitoring runs on the local database.", GREY),
                     unsafe_allow_html=True)
-        if banner and MODEL.mode == "shadow":
-            st.warning("Shadow mode: the model has not passed its quality gate (PR-AUC lift ≥ 1.2). Use scores for review only.",
-                       icon=":material/visibility:")
         AI_SLOT = st.container()
         return
     fails, warns = (LATEST_CHECKS["status"] == "FAIL").sum(), (LATEST_CHECKS["status"] == "WARN").sum()
     age = (pd.Timestamp.now(tz="UTC") - LAST).total_seconds() / 3600
     c1, c2, c3, c4, c5 = st.columns([1.5, 1.6, 1.3, 1.5, 0.35], vertical_alignment="center")
-    c1.page_link(PAGE["deployments"], label=f"Model v{MODEL.version} · {MODEL.mode}", icon=":material/rocket_launch:",
+    c1.page_link(PAGE["deployments"], label=f"Model v{MODEL.version} · {MODEL.mode}",
                  help="Open Deployments")
     c2.markdown(pill(f"Data until {LAST:%d %b %H:%M} UTC", GREEN if age <= 3 else AMBER if age <= 24 else GREY), unsafe_allow_html=True)
-    c3.page_link(PAGE["alerts"], label=f"{fails} FAIL · {warns} WARN", icon=":material/notifications:")
+    c3.page_link(PAGE["alerts"], label=f"{fails} FAIL · {warns} WARN")
     c4.caption(f"{START:%d %b} – {END - pd.Timedelta(days=1):%d %b %Y}")
     with c5.popover("", icon=":material/info:"):
         st.markdown(f"**Thresholds**: Warning ≥ {MODEL.warning_threshold:.4f} · Fraud ≥ {MODEL.threshold:.4f}  \n"
-                    "**Drift**: 🟢 < 0.10 stable · 🟠 0.10–0.25 watch · 🔴 > 0.25 drifted (≥ 200 rows)  \n"
+                    "**Drift**: :green[●] < 0.10 stable · :orange[●] 0.10–0.25 watch · :red[●] > 0.25 drifted (≥ 200 rows)  \n"
                     f"**Labels**: fraud is confirmed {LABEL_DELAY_DAYS} days after the transaction  \n"
                     "**Data**: PostgreSQL schema `fraud_detection`")
-    if banner and MODEL.mode == "shadow":
-        st.warning("Shadow mode: the model has not passed its quality gate (PR-AUC lift ≥ 1.2). Alerts are for review only.",
-                   icon=":material/visibility:")
     AI_SLOT = st.container()
 
 
@@ -701,7 +703,7 @@ def page_overview():
         issues = LATEST_CHECKS[LATEST_CHECKS["status"].isin(["WARN", "FAIL"])]
         st.markdown("**Open monitoring alerts**")
         if issues.empty:
-            st.success("Nothing open.", icon=":material/check_circle:")
+            st.success("Nothing open.")
         for r in issues.sort_values("status", key=lambda s: -s.map(STATUS_CODE)).itertuples():
             st.markdown(f'<div class="card" style="margin-bottom:6px;border-left:4px solid {STATUS_COLORS[r.status]}">'
                         f'{pill(r.status, STATUS_COLORS[r.status])} <b>{r.check_name}</b><br><span style="color:{GREY};font-size:12px">'
@@ -748,7 +750,7 @@ def page_fraud_alerts():
                               "amount": st.column_config.NumberColumn(format="%,.0f"),
                               "expected_loss": st.column_config.NumberColumn("expected loss", format="%,.0f"),
                               "received_at": st.column_config.DatetimeColumn("time", format="DD MMM HH:mm")})
-    st.download_button("Download queue (CSV)", queue[columns].to_csv(index=False), "fraud_alerts.csv", icon=":material/download:")
+    st.download_button("Download queue (CSV)", queue[columns].to_csv(index=False), "fraud_alerts.csv")
     if not picked.selection.rows:
         return st.caption("Select a row to open the case.")
     case = queue.iloc[picked.selection.rows[0]]
@@ -761,7 +763,7 @@ def page_fraud_alerts():
             execute("""INSERT INTO fraud_detection.fraud_cases (transaction_id, decision, source, note, decided_by)
                        VALUES (:t, :d, 'analyst', :n, :r)""", t=case["transaction_id"], d=decision, n=note, r=reviewer)
             refresh()
-            st.toast("Decision saved", icon=":material/check:")
+            st.toast("Decision saved")
             st.rerun()
 
 
@@ -786,7 +788,7 @@ def transaction_form(model):
                     values[column] = st.text_input(column, "Unknown", help="Not used by the model")
         day = cols[0].date_input("Transaction date", LAST.date() if DB else pd.Timestamp.now().date())
         time = cols[1].time_input("Transaction time", pd.Timestamp("2026-01-01 14:00").time())
-        submitted = st.form_submit_button("Score", type="primary", icon=":material/bolt:")
+        submitted = st.form_submit_button("Score", type="primary")
     values.update({ID_COL: f"manual-{uuid.uuid4()}", "Transaction_Date": day.strftime("%d-%m-%Y"),
                    "Transaction_Time": f"{time.hour}:{time:%M:%S}", "Age": int(values["Age"])})
     return submitted, pd.DataFrame([values])
@@ -804,7 +806,7 @@ def page_single():
         if "single_result" in st.session_state:
             result, prepared, raw = st.session_state["single_result"]
             explain_panel(MODEL, result, prepared, "new")
-            if DB and st.button("Save this prediction", icon=":material/save:"):
+            if DB and st.button("Save this prediction"):
                 save_scores(result, MODEL, "single", received_at=[pd.Timestamp.now(tz="UTC")])
                 st.toast(f"Saved as {raw.loc[0, ID_COL]}")
     if DB:
@@ -853,13 +855,13 @@ def page_batch():
     source = st.segmented_control("Transactions", sources, default=sources[0]) or sources[0]
     if source == "By date range":
         dates = st.date_input("Dates", (LAST.date(), LAST.date()), min_value=FIRST.date(), max_value=LAST.date())
-        if len(dates) == 2 and st.button("Score", type="primary", icon=":material/bolt:"):
+        if len(dates) == 2 and st.button("Score", type="primary"):
             raw = read_sql("SELECT * FROM fraud_detection.transactions WHERE received_at >= :a AND received_at < :b",
                            a=pd.Timestamp(dates[0], tz="UTC"), b=pd.Timestamp(dates[1], tz="UTC") + pd.Timedelta(days=1))
             st.session_state["batch"] = raw.drop_duplicates(ID_COL).reset_index(drop=True)
     else:
         upload = st.file_uploader("CSV with the transaction columns (add an Is_Fraud column to also measure performance)", type="csv")
-        if upload is not None and st.button("Score", type="primary", icon=":material/bolt:"):
+        if upload is not None and st.button("Score", type="primary"):
             st.session_state["batch"] = pd.read_csv(upload)
     raw = st.session_state.get("batch")
     if raw is None or raw.empty:
@@ -893,8 +895,8 @@ def page_batch():
         st.dataframe(result.sort_values("fraud_score", ascending=False), hide_index=True, width="stretch",
                      column_config={"fraud_score": st.column_config.ProgressColumn("score", min_value=0, max_value=1, format="%.4f")})
         c1, c2 = st.columns(2)
-        c1.download_button("Download results (CSV)", result.to_csv(index=False), "batch_predictions.csv", icon=":material/download:")
-        if DB and c2.button("Save to database", icon=":material/save:"):
+        c1.download_button("Download results (CSV)", result.to_csv(index=False), "batch_predictions.csv")
+        if DB and c2.button("Save to database"):
             save_scores(result.drop(columns="amount"), MODEL, "batch",
                         received_at=pd.to_datetime(raw["received_at"], utc=True).array if "received_at" in raw else None)
             st.toast(f"Saved {len(result):,} predictions")
@@ -1057,7 +1059,7 @@ def page_drift():
     header("Feature drift")
     checks = checks_between(START, END)
     status_grid(checks, ["Drift"])
-    st.caption("🟢 < 0.10 stable · 🟠 0.10–0.25 watch · 🔴 > 0.25 drifted. Calendar features (day of month, day of week) are left out of daily drift.")
+    st.caption(":green[●] < 0.10 stable · :orange[●] 0.10–0.25 watch · :red[●] > 0.25 drifted. Calendar features (day of month, day of week) are left out of daily drift.")
     features_tab, score_tab, one_tab = st.tabs(["Features · CSI", "Fraud score · PSI", "One feature"])
     csi = detail_frame(checks, "Feature drift (worst CSI)")
     train, test = monitoring.reference()
@@ -1303,35 +1305,43 @@ def page_alerts():
              ("Teams", "connected" if connected["Teams"] else "not set", "PASS" if connected["Teams"] else "INFO")])
     st.write("")
     c1, c2, c3 = st.columns(3)
-    if c1.button("Send test message", icon=":material/send:", disabled=not any(connected.values())):
+    if c1.button("Send test message", disabled=not any(connected.values())):
         try:
-            st.toast(f"Test sent to {', '.join(monitoring.send_test())}", icon=":material/check:")
+            st.toast(f"Test sent to {', '.join(monitoring.send_test())}")
         except Exception as exc:
             st.error(f"Could not send: {str(exc)[:200]}")
-    if c2.button("Send daily report", icon=":material/summarize:", disabled=not any(connected.values())):
+    if c2.button("Send daily report", disabled=not any(connected.values())):
         try:
-            st.toast(f"{len(monitoring.notify(checks['check_date'].max().date()))} messages sent", icon=":material/check:")
+            monitoring.notify(checks['check_date'].max().date())
+            st.toast("Daily report sent")
         except Exception as exc:
             st.error(f"Could not send: {str(exc)[:200]}")
-    if c3.button("Send last-hour fraud alert", icon=":material/notifications_active:", disabled=not any(connected.values())):
+    if c3.button("Send last-hour fraud alert", disabled=not any(connected.values())):
         try:
             last = read_sql("SELECT max(run_id) AS id FROM fraud_detection.job_runs")["id"].iloc[0]
             monitoring.hourly_alert(int(last), force=True)
-            st.toast("Fraud alert sent", icon=":material/check:")
+            st.toast("Fraud alert sent")
         except Exception as exc:
             st.error(f"Could not send: {str(exc)[:200]}")
     if not any(connected.values()):
         st.caption("Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env to receive alerts on Telegram.")
     else:
-        st.caption("Automatic: the hourly job (scoring.py) sends a fraud alert when there is a spike, a high-amount fraud "
-                   "or a job failure; the daily run (monitoring.py) sends new WARN/FAIL alerts and the daily report.")
+        st.caption("Automatic: a fraud alert each hour with a spike, a high-amount fraud or a job failure, and one daily "
+                   "report each morning that includes any new WARN/FAIL checks.")
     page_facts({"Open alerts": "; ".join(f"{r.status} {r.area} / {r.check_name}: {r.message} (owner {r.owner}, "
                                          f"{r.ack_status if isinstance(r.ack_status, str) else 'not acknowledged'})" for r in latest.itertuples()) or "none",
                 "Alert channels": ", ".join(k for k, v in connected.items() if v) or "none connected",
                 "WARN/FAIL days in period": f"{checks[checks['status'].isin(['WARN', 'FAIL'])]['check_date'].nunique()}"})
     st.markdown(f"**Open on {checks['check_date'].max():%d %b}**")
-    st.dataframe(latest[["status", "area", "check_name", "message", "owner", "ack_status", "ack_note", "notified_at"]],
-                 hide_index=True, width="stretch")
+    if latest.empty:
+        st.success("No open alerts.")
+    else:
+        st.dataframe(latest.sort_values("status", key=lambda x: -x.map(STATUS_CODE))
+                     .assign(ack_status=latest["ack_status"].fillna("open"))[["status", "area", "check_name", "message", "owner", "ack_status"]],
+                     hide_index=True, width="stretch",
+                     column_config={"status": st.column_config.TextColumn("Status", width="small"), "area": "Area",
+                                    "check_name": "Check", "message": st.column_config.TextColumn("Result", width="large"),
+                                    "owner": "Owner", "ack_status": st.column_config.TextColumn("State", width="small")})
     if len(latest):
         with st.form("ack"):
             name = st.selectbox("Alert", latest["check_name"])
@@ -1343,9 +1353,14 @@ def page_alerts():
                 refresh()
                 st.rerun()
     st.markdown("**History**")
-    st.dataframe(checks[checks["status"].isin(["WARN", "FAIL"])].sort_values("check_date", ascending=False)
+    history = checks[checks["status"].isin(["WARN", "FAIL"])].sort_values("check_date", ascending=False)
+    st.dataframe(history.assign(ack_status=history["ack_status"].fillna("open"))
                  [["check_date", "status", "area", "check_name", "message", "owner", "ack_status"]],
-                 hide_index=True, width="stretch", column_config={"check_date": st.column_config.DateColumn(format="DD MMM")})
+                 hide_index=True, width="stretch",
+                 column_config={"check_date": st.column_config.DateColumn("Date", format="DD MMM"),
+                                "status": st.column_config.TextColumn("Status", width="small"), "area": "Area",
+                                "check_name": "Check", "message": st.column_config.TextColumn("Result", width="large"),
+                                "owner": "Owner", "ack_status": st.column_config.TextColumn("State", width="small")})
 
 
 def model_card(dep):
@@ -1375,7 +1390,7 @@ def card_from_file():
 
 
 def deploy_steps():
-    with st.expander("How to deploy a new version", icon=":material/rocket_launch:"):
+    with st.expander("How to deploy a new version"):
         st.markdown("1. **Train** in the notebook and run it up to the cell that saves the model. The database records a new version.\n"
                     "2. **Baseline**: `python monitoring.py reference bank_transaction.csv`\n"
                     "3. **Export**: `python monitoring.py export` writes `models/fraud_model.joblib.gz`, `model_card.json`, "
@@ -1481,7 +1496,7 @@ def sign_in():
     _, middle, _ = st.columns([1, 1.2, 1])
     with middle:
         st.write("")
-        st.markdown("### 🛡️ Fraud Monitoring")
+        st.markdown("### Fraud Monitoring")
         st.caption("Fraud detection model · deployment and monitoring")
         with st.form("sign_in"):
             entered = st.text_input("Password", type="password")
@@ -1523,7 +1538,7 @@ GROUPS = ({"Deployment": ["deployments"], "Fraud detection": ["overview", "alert
 navigation = st.navigation([PAGE[k] for keys in GROUPS.values() for k in keys], position="hidden")
 
 with st.sidebar:
-    st.markdown(f"<div style='font-size:20px;font-weight:700'>🛡️ Fraud monitoring</div>"
+    st.markdown(f"<div style='font-size:19px;font-weight:700;letter-spacing:.01em'>Fraud Monitoring</div>"
                 f"<div style='font-size:12px;opacity:.75;margin-bottom:6px'>Model v{MODEL.version} · {MODEL.mode} mode</div>",
                 unsafe_allow_html=True)
     for group, keys in GROUPS.items():
@@ -1554,7 +1569,7 @@ with st.sidebar:
             picked = picked if len(picked) == 2 else (picked[0], picked[0])
             START, END = pd.Timestamp(picked[0], tz="UTC"), pd.Timestamp(picked[1], tz="UTC") + pd.Timedelta(days=1)
         SPAN = END - START
-        st.button("Refresh data", on_click=refresh, width="stretch", icon=":material/refresh:")
+        st.button("Refresh data", on_click=refresh, width="stretch")
         st.divider()
         totals = query("SELECT count(*) AS n FROM fraud_detection.transactions").iloc[0]
         last_run = query("SELECT started_at, status FROM fraud_detection.job_runs ORDER BY started_at DESC LIMIT 1")

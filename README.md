@@ -154,15 +154,14 @@ notebook: decile discretizer, 3,000 samples). The app shows how many of their to
 
 ## Alerts on Telegram (and Teams)
 
-Three messages are sent automatically:
+Two kinds of Telegram message are sent automatically, each kept short (tables of at most 5 rows):
 
 | Message | Sent by | When |
 |---|---|---|
-| 🚨 **Fraud alert** | `scoring.py` (hourly) | only if the run has a fraud spike (≥ 1.5× the usual rate for that hour and ≥ 10 frauds), a fraud flag with the High Amount rule, or the job failed. It contains the signals and the top 5 cases by expected loss. |
-| 🔴 **Monitoring alert** | `monitoring.py` (daily) | when a check newly turns WARN or FAIL, or a FAIL clears. Each issue comes with its owner and next action. Snoozed checks are skipped, and each issue is sent once. |
-| 🛡️ **Daily report** | `monitoring.py` (daily) | every day, for yesterday: overall status, volume vs 7-day average, fraud and warning rates vs usual, amount flagged and expected loss, why transactions were flagged (rule shares), top 5 cases, model health (PASS/WARN/FAIL with details), resolved issues, performance on labelled data, and next actions. |
+| **Fraud alert** | `scoring.py` (hourly) | only if the run has a fraud spike (≥ 1.5× the usual rate for that hour and ≥ 10 frauds), a fraud flag with the High Amount rule, or a failed job: the signals plus a table of the top 5 cases (time, merchant, amount, score). |
+| **Daily report** | `monitoring.py` (daily) | one message each morning for yesterday: status, an activity table (transactions, fraud and warning rate vs usual, flagged amount, expected loss), the top 5 cases, model health with new issues marked NEW, resolved checks, performance and next steps with owners. |
 
-On the Monitoring alerts page you can send each one by hand: **Send test message**, **Send daily report**, **Send last-hour fraud alert**.
+On the Monitoring alerts page you can send them by hand: **Send test message**, **Send daily report**, **Send last-hour fraud alert**.
 The thresholds are `SPIKE_RATIO`, `SPIKE_MIN_FRAUDS` and `CRITICAL_RULE` at the top of the alert section in `monitoring.py`.
 
 Set up Telegram once:
@@ -178,7 +177,7 @@ Never put the token in code, chats or GitHub. Teams works the same way with `TEA
 
 ## AI analyst (Gemini)
 
-Every page has an **✨ AI analyst** panel under the header:
+Every page has an **AI analyst** panel under the header:
 - **Summarize this page**: headline, what stands out (with figures), risks and the next step with its owner.
 - **Ask a question**: type it, or click one of the suggested questions for that page. Follow-up questions keep the context.
 - **Explain with AI** under each local (LIME/SHAP) and global SHAP explanation.
@@ -187,8 +186,8 @@ How it stays reliable:
 - **Grounded**: the AI receives only the figures on the current page, the period totals and open checks, and a short
   knowledge base (model version and mode, thresholds, quality gate, check rules, owners, drift bands, label delay).
   It is told to say when the data does not answer the question, and to decline anything unrelated to this dashboard.
-- **Checked**: every figure in an answer is compared with the data sent to it. You see "✓ Verified: all N figures match"
-  or "⚠ 2 of 5 figures were not found in the dashboard data" with the figures listed.
+- **Checked**: every figure in an answer is compared with the data sent to it. You see "Verified: all N figures match"
+  or "Check: 2 of 5 figures were not found in the dashboard data" with the figures listed.
 - **Safe failure**: quota limits, a wrong key or an unavailable model show a short message; the dashboard keeps working.
 - **Cheap**: answers are cached for an hour, so the same question on the same data costs nothing.
 
