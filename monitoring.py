@@ -1,6 +1,7 @@
 import html
 import json
 import os
+import re
 import sys
 from functools import lru_cache
 
@@ -382,6 +383,7 @@ ACTIONS = {"Model integrity": "check the active version and roll back if needed"
            "Explainability": "check which drivers changed",
            "Fairness": "review flag rates by group"}
 CRITICAL_RULE = "High Amount"
+CRITICAL_MIN = 5
 SPIKE_RATIO = 1.5
 SPIKE_MIN_FRAUDS = 10
 TELEGRAM_LIMIT = 4000
@@ -399,7 +401,7 @@ def short(x):
 def table(header, rows, widths, align):
     fmt = lambda cells: "  ".join(str(c)[:w].ljust(w) if a == "l" else str(c)[:w].rjust(w)
                                   for c, w, a in zip(cells, widths, align)).rstrip()
-    return [fmt(header)] + [fmt(r) for r in rows[:MAX_LINES]]
+    return [fmt(header)] + [fmt(r) for r in rows]
 
 
 def teams_card(message):
@@ -479,6 +481,66 @@ def _new_issues(day):
                   & (checks["ack_status"].fillna("") != "snoozed")]
 
 
+CHECK_SPEC = {
+    "Coverage": ("Coverage", "pct", "100%"), "Fraud flag rate": ("Flag rate", "pct", "2-8%"),
+    "Score PSI vs test set": ("Score PSI", "num", "< 0.10"), "Feature drift (worst CSI)": ("Feature drift", "num", "< 0.10"),
+    "PR-AUC lift (labelled week)": ("PR-AUC lift", "x", ">= 1.2"), "Importance-weighted drift": ("Weighted drift", "num", "< 0.10"),
+    "Score PSI vs day before": ("PSI vs day before", "num", "< 0.10"), "High Amount rule rate": ("High Amount rate", "pct", "<= 2%"),
+    "Job runs": ("Failed job runs", "failed", "0"), "Duplicate transaction ids": ("Duplicate ids", "int", "0"),
+    "Volume vs 7-day average": ("Volume vs 7d", "x", "0.5-2x"), "Unreadable dates or times": ("Unreadable rows", "int", "0"),
+    "Missing values (worst feature)": ("Missing values", "pct", "<= 1%"), "Unseen categories (worst feature)": ("Unseen values", "pct", "<= 1%"),
+    "Drivers vs training (Spearman)": ("Drivers vs train", "num", ">= 0.80"), "Rescored = saved scores": ("Rescore match", "pct", "100%"),
+    "Model in database = active version": ("Active model", "ok", "match"), "Production only after quality gate": ("Quality gate", "ok", "passed"),
+    "One model version per day": ("Versions per day", "int", "1")}
+KEY_CHECKS = ["Coverage", "Fraud flag rate", "Score PSI vs test set", "Feature drift (worst CSI)", "PR-AUC lift (labelled week)"]
+
+
+def show_value(check_name, value, message=""):
+    kind = CHECK_SPEC.get(check_name, (None, "num"))[1]
+    if kind == "failed":
+        found = re.search(r"(\d+) failed", message or "")
+        return found.group(1) if found else "0"
+    if value is None or pd.isna(value):
+        return "-"
+    return {"pct": f"{value:.2%}", "num": f"{value:.3f}", "x": f"{value:.2f}x", "h": f"{value:.1f} h", "int": f"{value:,.0f}",
+            "ok": "yes" if value else "no"}[kind]
+
+
+def health_frame(day):
+    day = pd.Timestamp(day).date()
+    history = read_sql("""SELECT check_date, area, check_name, value, status, message, owner FROM fraud_detection.check_results
+                          WHERE check_date > :a AND check_date <= :d ORDER BY check_date""", a=day - pd.Timedelta(days=30), d=day)
+    today = history[history["check_date"] == day].copy()
+    if today.empty:
+        return today
+
+    def since(name):
+        streak = None
+        for r in history[history["check_name"] == name].iloc[::-1].itertuples():
+            if r.status not in ("WARN", "FAIL"):
+                break
+            streak = r.check_date
+        return "-" if streak is None else "new" if streak == day else f"{pd.Timestamp(streak):%d %b}"
+    today["since"] = today["check_name"].map(since)
+    today["short"] = today["check_name"].map(lambda n: CHECK_SPEC.get(n, (n[:16],))[0])
+    today["shown"] = [show_value(n, v, m) for n, v, m in zip(today["check_name"], today["value"], today["message"])]
+    today["limit"] = today["check_name"].map(lambda n: CHECK_SPEC.get(n, (None, None, "-"))[2])
+    today["rank"] = today["status"].map({"FAIL": 0, "WARN": 1}).fillna(2) + (~today["check_name"].isin(KEY_CHECKS)) * 0.5
+    issues = today["status"].isin(["WARN", "FAIL"])
+    return today[issues | today["check_name"].isin(KEY_CHECKS)].sort_values("rank")
+
+
+def health_rows(day):
+    frame = health_frame(day)
+    if frame.empty:
+        return [], []
+    rows = table(["Check", "Value", "Limit", "Status", "Since"],
+                 [[r.short, r.shown, r.limit, r.status, r.since] for r in frame.itertuples()][:7], [16, 8, 7, 6, 6], "lrrll")
+    rows = [rows[0]] + [r for r in rows[1:]]
+    reasons = [f"{r.short}: {r.message[:70]}" for r in frame[frame["status"].isin(["WARN", "FAIL"])].itertuples()][:3]
+    return rows, reasons
+
+
 def daily_report(day, new=None):
     day = pd.Timestamp(day)
     checks = read_sql("SELECT area, check_name, status, message, owner FROM fraud_detection.check_results WHERE check_date = :d",
@@ -491,7 +553,6 @@ def daily_report(day, new=None):
     rate = lambda d, status: (d["fraud_status"] == status).sum() / max((d["fraud_status"] != "Not scored").sum(), 1)
     frauds = today[today["fraud_status"] == "Fraud"]
     worst = "FAIL" if (checks["status"] == "FAIL").any() else "WARN" if (checks["status"] == "WARN").any() else "PASS"
-    new_names = set(new["check_name"]) if new is not None else set()
     usual = len(before) / max(before["day"].nunique(), 1)
 
     sections = [(None, [f"Status: {worst} · {_active_model()}"]),
@@ -505,17 +566,13 @@ def daily_report(day, new=None):
         sections.append(("Top cases by expected loss", _top_cases(frauds), "table"))
     counts = checks["status"].value_counts()
     issues = checks[checks["status"].isin(["FAIL", "WARN"])].sort_values("status")
-    health = [f"{len(checks)} checks: {counts.get('PASS', 0)} pass · {counts.get('WARN', 0)} warn · {counts.get('FAIL', 0)} fail"]
-    clip = lambda t, n=60: t if len(t) <= n else t[:n - 1] + "…"
-    health += [f"{r.status} · {'NEW · ' if r.check_name in new_names else ''}{r.check_name}: {clip(r.message)}"
-               for r in issues.itertuples()][:MAX_LINES - 1]
+    rows, reasons = health_rows(day)
+    sections.append((f"Model health · {len(checks)} checks: {counts.get('PASS', 0)} pass, {counts.get('WARN', 0)} warn, "
+                     f"{counts.get('FAIL', 0)} fail", rows, "table"))
     resolved = previous[previous["status"].isin(["FAIL", "WARN"])].merge(checks[checks["status"] == "PASS"], on="check_name")
-    if len(resolved):
-        health.append("Resolved: " + ", ".join(resolved["check_name"].head(3)))
-    sections.append(("Model health", health[:MAX_LINES]))
-    performance = checks[checks["area"] == "Performance"]
-    if len(performance):
-        sections.append(("Performance", [performance["message"].iloc[0]]))
+    why = reasons + (["Resolved: " + ", ".join(resolved["check_name"].head(3))] if len(resolved) else [])
+    if why:
+        sections.append(("Reasons", why))
     if len(issues):
         sections.append(("Next steps", [f"{OWNERS.get(a, 'Owner')}: {ACTIONS.get(a, 'investigate')}"
                                           for a in issues.drop_duplicates("area")["area"]][:3]))
@@ -523,11 +580,15 @@ def daily_report(day, new=None):
 
 
 def alert_message(day, new):
-    rows = [f"{r.status} · {r.check_name}: {r.message[:60]}" for r in new.sort_values("status").itertuples()][:MAX_LINES]
+    frame = health_frame(day)
+    frame = frame[frame["check_name"].isin(new["check_name"])]
+    rows = table(["Check", "Value", "Limit", "Status", "Since"],
+                 [[r.short, r.shown, r.limit, r.status, r.since] for r in frame.itertuples()][:MAX_LINES], [16, 8, 7, 6, 6], "lrrll")
     owners = [f"{OWNERS.get(a, 'Owner')}: {ACTIONS.get(a, 'investigate')}" for a in new.drop_duplicates("area")["area"]][:3]
     level = "FAIL" if (new["status"] == "FAIL").any() else "WARN"
     return {"title": f"Monitoring alert · {pd.Timestamp(day):%d %b}", "level": level,
-            "sections": [(None, [f"{len(new)} new issue(s) · {_active_model()}"]), (None, rows), ("Next steps", owners)]}
+            "sections": [(None, [f"{len(new)} new issue(s) · {_active_model()}"]), (None, rows, "table"),
+                         ("Reasons", [f"{r.short}: {r.message[:70]}" for r in frame.itertuples()][:3]), ("Next steps", owners)]}
 
 
 def notify(day, send_summary=True):
@@ -553,7 +614,9 @@ def hourly_alert(run_id, force=False):
     at = pd.Timestamp(run["started_at"])
     batch = _scored("s.run_id = :id", id=int(run_id))
     usual = read_sql("""
-        SELECT count(*) FILTER (WHERE fraud_status <> 'Not scored') AS n, count(*) FILTER (WHERE fraud_status = 'Fraud') AS f
+        SELECT count(*) FILTER (WHERE fraud_status <> 'Not scored') AS n, count(*) FILTER (WHERE fraud_status = 'Fraud') AS f,
+               count(*) FILTER (WHERE fraud_status = 'Fraud' AND triggered_rules LIKE '%High Amount%') AS h,
+               count(DISTINCT run_id) AS runs
         FROM fraud_detection.scores
         WHERE source = 'job' AND run_id <> :id AND scored_at >= :start AND scored_at < :at
           AND extract(hour FROM scored_at AT TIME ZONE 'UTC') = :hour
@@ -563,17 +626,27 @@ def hourly_alert(run_id, force=False):
     rate, usual_rate = len(frauds) / max(scored, 1), (usual["f"] / usual["n"]) if usual["n"] else None
     critical = frauds[frauds["triggered_rules"].fillna("").str.contains(CRITICAL_RULE)]
     signals = []
-    if run["status"] in ("failed", "partial"):
-        signals.append(f"Scoring job {run['status']}: {str(run['message'])[:120]}")
+    previous = read_sql("SELECT status FROM fraud_detection.job_runs WHERE run_id < :id ORDER BY run_id DESC LIMIT 1", id=int(run_id))
+    already_failing = len(previous) and previous["status"].iloc[0] in ("failed", "partial")
+    if run["status"] in ("failed", "partial") and not already_failing:
+        signals.append(f"Scoring job {run['status']}: {str(run['message'])[:120]} (sent once until it recovers)")
     if usual_rate and len(frauds) >= SPIKE_MIN_FRAUDS and rate >= SPIKE_RATIO * usual_rate:
         signals.append(f"Spike: {len(frauds)} of {scored:,} flagged ({rate:.1%} vs {usual_rate:.1%} usual, {rate / usual_rate:.1f}x)")
-    if len(critical):
-        signals.append(f"High amount: {len(critical)} fraud flag(s), total {short(critical['amount'].sum())}")
+    if len(critical) >= CRITICAL_MIN:
+        signals.append(f"High amount: {len(critical)} fraud flags in one hour, total {short(critical['amount'].sum())}")
     if not signals and not force:
         return []
-    sections = [(None, signals or [f"No unusual signal · {len(frauds)} Fraud of {scored:,} ({rate:.1%})"])]
+    runs = max(int(usual["runs"]), 1)
+    stats = table(["", "This hour", "Usual"], [
+        ["Transactions scored", f"{scored:,}", f"{usual['n'] / runs:,.0f}"],
+        ["Fraud flags", f"{len(frauds):,}", f"{usual['f'] / runs:,.1f}"],
+        ["Fraud rate", f"{rate:.1%}", f"{usual_rate:.1%}" if usual_rate is not None else "-"],
+        ["High-amount frauds", f"{len(critical):,}", f"{usual['h'] / runs:,.1f}"],
+        ["Not scored", f"{(batch['fraud_status'] == 'Not scored').sum():,}", "-"]], [19, 9, 7], "lrr")
+    sections = [("Reason", signals or ["No critical signal in this hour."]),
+                ("Statistics · same hour, last 7 days as usual", stats, "table")]
     if len(frauds):
-        sections.append((None, _top_cases(frauds), "table"))
+        sections.append(("Top cases by expected loss", _top_cases(frauds), "table"))
     sections.append((None, [f"Review on the Fraud alerts page · {_active_model()}"]))
     message = {"title": f"Fraud alert · {at.tz_convert('UTC'):%d %b %H:%M} UTC", "level": "ALERT" if signals else "INFO",
                "sections": sections}

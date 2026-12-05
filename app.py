@@ -1299,49 +1299,39 @@ def page_alerts():
     if checks.empty:
         return empty("No checks for these dates yet.")
     latest = checks[(checks["check_date"] == checks["check_date"].max()) & checks["status"].isin(["WARN", "FAIL"])]
-    connected = monitoring.channels()
+    telegram = monitoring.channels()["Telegram"]
     kpi_row([("FAIL now", f"{(latest['status'] == 'FAIL').sum()}", "FAIL"), ("WARN now", f"{(latest['status'] == 'WARN').sum()}", "WARN"),
-             ("Telegram", "connected" if connected["Telegram"] else "not set", "PASS" if connected["Telegram"] else "INFO"),
-             ("Teams", "connected" if connected["Teams"] else "not set", "PASS" if connected["Teams"] else "INFO")])
+             ("Telegram", "connected" if telegram else "not connected", "PASS" if telegram else "INFO")])
     st.write("")
-    c1, c2, c3 = st.columns(3)
-    if c1.button("Send test message", disabled=not any(connected.values())):
+    left, right = st.columns([1, 3], vertical_alignment="center")
+    if left.button("Send report to Telegram", type="primary", disabled=not telegram, width="stretch"):
         try:
-            st.toast(f"Test sent to {', '.join(monitoring.send_test())}")
+            monitoring.notify(checks["check_date"].max().date())
+            st.toast("Report sent to Telegram")
         except Exception as exc:
             st.error(f"Could not send: {str(exc)[:200]}")
-    if c2.button("Send daily report", disabled=not any(connected.values())):
-        try:
-            monitoring.notify(checks['check_date'].max().date())
-            st.toast("Daily report sent")
-        except Exception as exc:
-            st.error(f"Could not send: {str(exc)[:200]}")
-    if c3.button("Send last-hour fraud alert", disabled=not any(connected.values())):
-        try:
-            last = read_sql("SELECT max(run_id) AS id FROM fraud_detection.job_runs")["id"].iloc[0]
-            monitoring.hourly_alert(int(last), force=True)
-            st.toast("Fraud alert sent")
-        except Exception as exc:
-            st.error(f"Could not send: {str(exc)[:200]}")
-    if not any(connected.values()):
-        st.caption("Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env to receive alerts on Telegram.")
-    else:
-        st.caption("Automatic: a fraud alert each hour with a spike, a high-amount fraud or a job failure, and one daily "
-                   "report each morning that includes any new WARN/FAIL checks.")
+    right.caption("Telegram receives one report each morning, and an alert only for critical events: a failed scoring job, "
+                  f"a fraud spike (≥ {monitoring.SPIKE_RATIO}× the usual rate) or {monitoring.CRITICAL_MIN}+ high-amount frauds in one hour."
+                  if telegram else "Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env (or the Streamlit secrets) to turn on Telegram.")
     page_facts({"Open alerts": "; ".join(f"{r.status} {r.area} / {r.check_name}: {r.message} (owner {r.owner}, "
                                          f"{r.ack_status if isinstance(r.ack_status, str) else 'not acknowledged'})" for r in latest.itertuples()) or "none",
-                "Alert channels": ", ".join(k for k, v in connected.items() if v) or "none connected",
+                "Telegram": "connected" if telegram else "not connected",
                 "WARN/FAIL days in period": f"{checks[checks['status'].isin(['WARN', 'FAIL'])]['check_date'].nunique()}"})
     st.markdown(f"**Open on {checks['check_date'].max():%d %b}**")
     if latest.empty:
         st.success("No open alerts.")
     else:
-        st.dataframe(latest.sort_values("status", key=lambda x: -x.map(STATUS_CODE))
-                     .assign(ack_status=latest["ack_status"].fillna("open"))[["status", "area", "check_name", "message", "owner", "ack_status"]],
-                     hide_index=True, width="stretch",
-                     column_config={"status": st.column_config.TextColumn("Status", width="small"), "area": "Area",
-                                    "check_name": "Check", "message": st.column_config.TextColumn("Result", width="large"),
-                                    "owner": "Owner", "ack_status": st.column_config.TextColumn("State", width="small")})
+        frame = monitoring.health_frame(checks["check_date"].max().date())
+        frame = frame[frame["status"].isin(["WARN", "FAIL"])].merge(
+            latest[["check_name", "ack_status"]], on="check_name", how="left").fillna({"ack_status": "open"})
+        st.dataframe(frame[["status", "short", "shown", "limit", "since", "message", "owner", "ack_status"]], hide_index=True,
+                     width="stretch", column_config={
+                         "status": st.column_config.TextColumn("Status", width="small"), "short": "Check",
+                         "shown": st.column_config.TextColumn("Value", width="small"),
+                         "limit": st.column_config.TextColumn("Limit", width="small"),
+                         "since": st.column_config.TextColumn("Since", width="small"),
+                         "message": st.column_config.TextColumn("Reason", width="large"), "owner": "Owner",
+                         "ack_status": st.column_config.TextColumn("State", width="small")})
     if len(latest):
         with st.form("ack"):
             name = st.selectbox("Alert", latest["check_name"])

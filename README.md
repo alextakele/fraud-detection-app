@@ -158,11 +158,11 @@ Two kinds of Telegram message are sent automatically, each kept short (tables of
 
 | Message | Sent by | When |
 |---|---|---|
-| **Fraud alert** | `scoring.py` (hourly) | only if the run has a fraud spike (≥ 1.5× the usual rate for that hour and ≥ 10 frauds), a fraud flag with the High Amount rule, or a failed job: the signals plus a table of the top 5 cases (time, merchant, amount, score). |
-| **Daily report** | `monitoring.py` (daily) | one message each morning for yesterday: status, an activity table (transactions, fraud and warning rate vs usual, flagged amount, expected loss), the top 5 cases, model health with new issues marked NEW, resolved checks, performance and next steps with owners. |
+| **Fraud alert** | `scoring.py` (hourly) | only for critical events: a failed or partial scoring job (once, when it starts), a fraud spike (≥ 1.5× the usual rate for that hour and ≥ 10 frauds), or 5+ high-amount frauds in one hour. It gives the reason, a statistics table for the hour against the same hour over the last 7 days, and the top 5 cases. |
+| **Daily report** | `monitoring.py` (daily) | one message each morning for yesterday: status; an activity table (transactions, fraud and warning rate vs usual, flagged amount, expected loss); the top 5 cases; a model health table (check, value, limit, status, since when) that always shows the 5 key checks (coverage, flag rate, score PSI, feature drift, PR-AUC lift) plus any WARN/FAIL; the reasons; and next steps with owners. |
 
-On the Monitoring alerts page you can send them by hand: **Send test message**, **Send daily report**, **Send last-hour fraud alert**.
-The thresholds are `SPIKE_RATIO`, `SPIKE_MIN_FRAUDS` and `CRITICAL_RULE` at the top of the alert section in `monitoring.py`.
+On the Monitoring alerts page, **Send report to Telegram** sends the same daily report on demand.
+The thresholds are `SPIKE_RATIO`, `SPIKE_MIN_FRAUDS`, `CRITICAL_RULE` and `CRITICAL_MIN` at the top of the alert section in `monitoring.py`.
 
 Set up Telegram once:
 
