@@ -1,0 +1,17 @@
+streamlit>=1.50
+pandas>=2.2
+numpy
+scikit-learn==1.9.0
+imbalanced-learn
+lightgbm
+xgboost
+catboost
+shap
+lime
+scipy
+plotly
+SQLAlchemy>=2.0
+psycopg2-binary
+python-dotenv
+requests
+google-genai

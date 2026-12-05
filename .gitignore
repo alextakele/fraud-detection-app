@@ -1,0 +1,9 @@
+.env
+.venv/
+__pycache__/
+catboost_info/
+*.ipynb
+bank_transaction.csv
+fraud.dump
+database.sql
+synthetic_data.py
